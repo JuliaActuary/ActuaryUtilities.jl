@@ -1,5 +1,56 @@
 # Version Upgrade Guide
 
+## v6.0.2 to v6.0.3
+
+Two behaviors change. Results not described here are unchanged.
+
+### `wasserstein` throws when its quadrature does not converge
+
+For finite `p`, `wasserstein` integrates the gap between two quantile functions. When that
+integral missed its tolerance, v6.0.2 looked at five tail intervals and returned `Inf` if they
+suggested divergence. A slowly converging heavy tail gives the same observations, so a finite
+distance could be reported as infinite:
+
+```julia
+wasserstein(Pareto(1.001, 1.0), [0.0])   # v6.0.2: Inf   v6.0.3: throws   (the distance is 1001)
+wasserstein(Cauchy(), Normal())          # v6.0.2: Inf   v6.0.3: throws   (the distance is infinite)
+```
+
+The integral now meets its tolerance or `wasserstein` throws an `ErrorException` that says the
+integration did not converge. A pair whose distance is infinite ends in that error too.
+**Migration:** code that tested a finite-`p` result with `isinf` must catch the error instead.
+Pairs whose integral converges return the same values, and `p = Inf` is unchanged.
+
+### Cashflow collections are classified by their payments, not their element type
+
+In v6.0.0 to v6.0.2 the element type of a vector chose the calculation. A `Vector{<:Cashflow}`
+was fixed cashflows, and the same payments in a vector with element type `AbstractContract`
+were repriced as contracts. The default measures now look at the payments: a nonempty
+collection that holds only `Cashflow` payments is fixed cashflows, whatever its element type.
+
+```julia
+curve = Yield.Constant(Continuous(0.04))
+c = Cashflow(0.0, 1.0)
+duration(curve, [c])                      # 0.0
+duration(curve, AbstractContract[c])      # v6.0.2: NaN   v6.0.3: 0.0
+
+payments = AbstractContract[Cashflow(5.0, 1.0), Cashflow(105.0, 2.0)]
+sensitivities(curve, payments).dv01                   # v6.0.2: (discount = 0.01987, index = 0.0)
+                                                      # v6.0.3: 0.01987
+sensitivities(curve, payments; index = curve).dv01    # both: (discount = 0.01987, index = 0.0)
+```
+
+- **Migration:** widening the element type to `AbstractContract` no longer requests contract
+  repricing. Pass `Effective()` or `Spread()` to a scalar or key-rate measure, and `index` to
+  `sensitivities` for a bundle with separate discount and index exposures.
+- Under a curve, scalar and key-rate results for payments that are not all zero agree with
+  v6.0.2 up to rounding. All-zero payments and the shape of bundled results are what changed.
+  Under a scalar rate or a `Rate`, a widened vector of payments threw `MethodError` and now
+  returns the fixed-cashflow result.
+- A collection that holds any other contract, such as a bond, is repriced as before.
+- Scalar and key-rate measures accept contracts in a tuple, a finite generator or an `Any`
+  vector, with or without `Effective()` or `Spread()`. These threw `MethodError`.
+
 ## v5.12.0 to v6.0.0
 
 v6 measures parallel risk without tenor grids. Each single-rate input uses its own
