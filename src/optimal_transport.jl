@@ -77,7 +77,8 @@ supremum search.
 `rtol`, `atol`, and `maxevals` control that calculation. By default the
 evaluation budget scales with the number of empirical quantile segments; an
 explicit `maxevals` is a hard cap for the numerical calculation. Finite-`p`
-quadrature throws if its error estimate exceeds the requested tolerance.
+quadrature throws if its error estimate exceeds the requested tolerance; a pair
+whose distance is infinite ends this way too.
 For general distributional `p=Inf`, stable grid maxima are a numerical
 approximation, not a supremum certificate. Infinite
 distance is returned only when proved by support bounds or a supported analytic
@@ -179,20 +180,6 @@ function _wasserstein(a::FiniteAtoms, b::FiniteAtoms, p; kwargs...)
     return isinf(p) ? acc : acc^(1 / p)
 end
 
-# A divergent endpoint integral has tail-shell masses that do not tend to zero.
-# This deliberately conservative detector only reports divergence when the last
-# five dyadic shells are essentially flat; ambiguous non-convergence remains an
-# error rather than being converted to a finite number or to Inf.
-function _divergent_quantile_tail(f)
-    shells = map(20:30) do k
-        ε = exp2(-k)
-        width = ε / 2
-        width * (f(3ε / 4) + f(1 - 3ε / 4))
-    end
-    tail = @view shells[(end - 4):end]
-    return all(isfinite, tail) && minimum(tail) > 0 && minimum(tail) / maximum(tail) > 0.98
-end
-
 _quantile_breaks(::Distributions.UnivariateDistribution) = Float64[]
 _quantile_breaks(a::FiniteAtoms) = probability_breaks(a)[1:(end - 1)]
 function _quantile_fn(a::FiniteAtoms)
@@ -210,13 +197,9 @@ function _wasserstein_finite(a, b, p; rtol, atol, maxevals)
     budget = isnothing(maxevals) ? max(100_000, 30 * (length(points) - 1)) : maxevals
     integral, err = QuadGK.quadgk(f, points; rtol, atol, maxevals = budget)
     tolerance = max(atol, rtol * abs(integral))
-    if !isfinite(integral)
-        return Inf
-    elseif err <= tolerance
-        return integral^(1 / p)
-    elseif _divergent_quantile_tail(f)
-        return Inf
-    end
+    # Slow convergence and divergence look alike from a finite number of quantile
+    # evaluations, so a result that misses tolerance is reported, never read as Inf.
+    err <= tolerance && return integral^(1 / p)
     throw(ErrorException("wasserstein quantile integration did not converge: estimated error $err exceeds tolerance $tolerance"))
 end
 

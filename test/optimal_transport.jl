@@ -33,10 +33,13 @@
 
         @test_throws ArgumentError wasserstein([1, 2], [3, 4]; p = 0.5)
 
-        # Distribution forms use adaptive quantile integration and distinguish a
-        # genuinely divergent moment from tail cancellation between two laws.
-        @test wasserstein(Cauchy(), Dirac(0.0); p = 1) == Inf
+        # Distribution forms use adaptive quantile integration. Two heavy tails that
+        # cancel integrate normally. A result that misses tolerance throws: a slowly
+        # converging finite distance (the Pareto mean, 1001) and an infinite one
+        # (Cauchy against a point mass) cannot be told apart from quantile samples.
         @test wasserstein(Cauchy(), Cauchy(3, 1); p = 1) ≈ 3.0
+        @test_throws "did not converge" wasserstein(Pareto(1.001, 1.0), [0.0])
+        @test_throws "did not converge" wasserstein(Cauchy(), Dirac(0.0); p = 1)
         @test wasserstein(Normal(), Normal(3, 1); p = Inf) ≈ 3.0
         @test wasserstein(Normal(), Normal(0, 2); p = Inf) == Inf
         @test wasserstein(LogNormal(0, 1), LogNormal(0, 1); p = Inf) == 0.0
@@ -48,7 +51,7 @@
         @test wasserstein(randn(MersenneTwister(11), 100), Normal(); p = Inf) == Inf
         # The empirical law is bounded, so its W₁ distance from a true Cauchy
         # law is infinite even when the observations themselves came from Cauchy.
-        @test wasserstein(rand(MersenneTwister(12), Cauchy(), 5_000), Cauchy()) == Inf
+        @test_throws "did not converge" wasserstein(rand(MersenneTwister(12), Cauchy(), 5_000), Cauchy())
         # Scenario counts used in practice must not exhaust the default budget on
         # the initial quadrature pass merely because every empirical rank is a break.
         @test isfinite(wasserstein(randn(MersenneTwister(13), 10_000), Normal()))
