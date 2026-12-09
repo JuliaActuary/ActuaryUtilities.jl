@@ -35,11 +35,11 @@ present_values(interest, cashflows, times...) = _present_values(interest, _cashf
 function _present_values(interest, cashflows, times)
     # The entries have the type of a nonempty stream's value, from the amounts and the payment times,
     # so a zero stream returns these zeros without valuing any payment.
-    acc = _zero_stream_value(interest, cashflows, times)
+    rate = _constant_rate(interest)
+    acc = _zero_stream_value(rate, cashflows, times)
     pvs = fill(acc, length(cashflows))
     _iszero_cashflow_stream(cashflows) && return pvs
     # Discount backward in one pass, each payment at its own time.
-    rate = _constant_rate(interest)
     paid(k) = FinanceCore.timepoint(cashflows[k], times[k])
     @inbounds for k in reverse(eachindex(cashflows))
         from = k == 1 ? zero(paid(k)) : paid(k - 1)
