@@ -32,8 +32,9 @@ spread(curve1, curve2, cashflows, times...; tol = 1.0e-12, maxiter = 100) =
 function _spread(curve1, curve2, cashflows, times; tol, maxiter)
     times = FinanceCore.timepoint.(cashflows, times)
     cashflows = FinanceCore.amount.(cashflows)
-    pv2 = FinanceCore.pv(curve2, cashflows, times)
-    gross2 = sum(abs(cf) * FinanceCore.discount(curve2, t) for (cf, t) in zip(cashflows, times))
+    rate2 = _constant_rate(curve2)
+    pv2 = FinanceCore.pv(rate2, cashflows, times)
+    gross2 = sum(abs(cf) * FinanceCore.discount(rate2, t) for (cf, t) in zip(cashflows, times))
 
     combined(s) = curve1 + FinanceCore.Periodic(s, 1)
     f(s) = FinanceCore.pv(combined(s), cashflows, times) - pv2

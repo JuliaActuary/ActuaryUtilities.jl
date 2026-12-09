@@ -24,6 +24,38 @@
         @test_throws DimensionMismatch duration(Macaulay(), 0.04, amounts, times[1:3])
     end
 
+    @testset "a number is the annual effective rate" begin
+        # a number is converted to its rate once, and a rate or a curve is left alone
+        constant_rate = ActuaryUtilities.FinancialMath._constant_rate
+        @test constant_rate(0.05) === FC.Periodic(0.05, 1)
+        @test constant_rate(0) === FC.Periodic(0, 1)
+        @test constant_rate(FC.Continuous(0.05)) === FC.Continuous(0.05)
+        @test constant_rate(FC.Periodic(0.05, 2)) === FC.Periodic(0.05, 2)
+        @test constant_rate(sqrt) === sqrt
+        cfs = [5.0 + 0.1k for k in 1:30]
+        times = collect(1.0:30.0)
+        # the duration and convexity kernels receive the rate, before their loop over the payments
+        @test first(ActuaryUtilities.FinancialMath._risk_payments(0.05, cfs, times)) === FC.Periodic(0.05, 1)
+        # for these yields a number gives the same bits as `Periodic(y, 1)`
+        for y in (0.05, 0.0, -0.01, 0), (amounts, ts) in ((cfs, times), ([-100.0, 30.0, 40.0, 50.0], [0.0, 1.0, 2.5, 3.0]), ([10, 10, 110], [1, 2, 3]))
+            annual = FC.Periodic(y, 1)
+            @test duration(y, amounts, ts) === duration(annual, amounts, ts)
+            @test duration(Macaulay(), y, amounts, ts) === duration(Macaulay(), annual, amounts, ts)
+            @test duration(DV01(), y, amounts, ts) === duration(DV01(), annual, amounts, ts)
+            @test convexity(y, amounts, ts) === convexity(annual, amounts, ts)
+            @test all(map(===, present_values(y, amounts, ts), present_values(annual, amounts, ts)))
+            @test breakeven(y, amounts, ts) === breakeven(annual, amounts, ts)
+            # and as the per-payment discount factors of the number give
+            @test present_values(y, amounts, ts)[1] ≈ sum(amounts .* FC.discount.(y, ts))
+            @test spread(0.04, y, amounts, ts) === spread(0.04, annual, amounts, ts)
+        end
+        # the derivative in the yield is still taken in the number, a dual converted with its partials
+        price(y) = sum(cfs ./ (1 + y) .^ times)
+        @test duration(0.05, cfs, times) ≈ -ForwardDiff.derivative(price, 0.05) / price(0.05)
+        @test ForwardDiff.derivative(y -> present_values(y, cfs, times)[1], 0.05) ≈ ForwardDiff.derivative(price, 0.05) rtol = 1.0e-12
+        @test ForwardDiff.derivative(y -> FC.rate(spread(0.04, y, cfs, times)), 0.05) ≈ 1 rtol = 1.0e-10
+    end
+
     # per issue #74
     @testset "generators" begin
         g = (10 for t in 1:10)

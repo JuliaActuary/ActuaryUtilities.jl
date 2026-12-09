@@ -35,14 +35,15 @@ present_values(interest, cashflows, times...) = _present_values(interest, _cashf
 function _present_values(interest, cashflows, times)
     # The entries have the type of a nonempty stream's value, from the amounts and the payment times,
     # so a zero stream returns these zeros without valuing any payment.
-    acc = _zero_stream_value(interest, cashflows, times)
+    rate = _constant_rate(interest)
+    acc = _zero_stream_value(rate, cashflows, times)
     pvs = fill(acc, length(cashflows))
     _iszero_cashflow_stream(cashflows) && return pvs
     # Discount backward in one pass, each payment at its own time.
     paid(k) = FinanceCore.timepoint(cashflows[k], times[k])
     @inbounds for k in reverse(eachindex(cashflows))
         from = k == 1 ? zero(paid(k)) : paid(k - 1)
-        acc = FinanceCore.discount(interest, from, paid(k)) * (acc + _cf_value(cashflows[k]))
+        acc = FinanceCore.discount(rate, from, paid(k)) * (acc + _cf_value(cashflows[k]))
         pvs[k] = acc
     end
     return pvs
@@ -82,11 +83,12 @@ breakeven(y, cashflows, timepoints) = _breakeven(y, _cashflow_inputs(cashflows, 
     end
 
     # The inputs of `_cashflow_inputs` are 1-based and of equal length.
+    rate = _constant_rate(y)
     @inbounds for i in 2:length(cashflows)
         # accumulate the flow from each timepoint to the next
         a = FinanceCore.timepoint(cashflows[i - 1], timepoints[i - 1])
         b = FinanceCore.timepoint(cashflows[i], timepoints[i])
-        accum *= FinanceCore.accumulation(y, a, b)
+        accum *= FinanceCore.accumulation(rate, a, b)
         accum += FinanceCore.amount(cashflows[i])
 
         if accum >= 0 && isnothing(last_neg)

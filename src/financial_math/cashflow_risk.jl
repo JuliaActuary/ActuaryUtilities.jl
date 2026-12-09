@@ -43,13 +43,19 @@ end
 # mixed stream are concretely typed, and indexes them in its own loop. Iterating a generator
 # of payments took up to twice as long under ForwardDiff.
 @inline function _risk_payments(yield, cfs, times)
-    payment_type = Base.promote_op(_discounted_payment, typeof(yield), eltype(cfs), eltype(times))
-    isconcretetype(payment_type) && return yield, cfs, times
+    rate = _constant_rate(yield)
+    payment_type = Base.promote_op(_discounted_payment, typeof(rate), eltype(cfs), eltype(times))
+    isconcretetype(payment_type) && return rate, cfs, times
     amounts = _promoted_values(_cf_value, cfs)
     dates = _promoted_values(FinanceCore.timepoint, cfs, times)
-    discounts = _promoted_values(t -> FinanceCore.discount(yield, t), dates)
+    discounts = _promoted_values(t -> FinanceCore.discount(rate, t), dates)
     return _Discounted(), map(*, amounts, discounts), dates
 end
+# A number is an annual effective rate, and `discount` of a number converts it to a `Rate` (a `log1p`
+# for its continuous equivalent) on every call. A kernel converts it once, before its loop over the
+# payments. A `Rate` or a curve is used as it is.
+@inline _constant_rate(yield::Real) = FinanceCore.Rate(yield)
+@inline _constant_rate(yield) = yield
 # Stands in for the yield when the amounts are already discounted at their effective times.
 struct _Discounted end
 Base.@propagate_inbounds _payment(yield, cfs, times, k) = _discounted_payment(yield, cfs[k], times[k])
