@@ -1,5 +1,30 @@
 # Version Upgrade Guide
 
+## v6.0.3 to v6.1.0
+
+### Distributions is held at 0.25.127 or earlier
+
+Distributions 0.25.128 changed `quantile` for distributions without a closed-form quantile, such
+as continuous mixtures. Where the cdf is flat at the requested level, it now returns a point
+inside the flat stretch, not the smallest `x` with `cdf(x) ≥ α` that its documentation promises
+and that ActuaryUtilities relies on. With v6.0.3 and Distributions 0.25.128 to 0.25.136:
+
+```julia
+gap = MixtureModel([Uniform(0, 1), Uniform(2, 3)])
+VaR(0.5)(gap)                                                                # 1.5, not 1.0
+wasserstein(DiscreteNonParametric([-10.0, 3.0], [0.5, 0.5]), gap; p = Inf)   # 11.5, not 11.0
+transportmap(Uniform(0, 2), gap)(1.0)                                        # 1.5, not 1.0
+```
+
+v6.1.0 allows Distributions 0.25.120 to 0.25.127, which give 1.0, 11.0 and 1.0 (to within
+`quantile`'s tolerance, 1.5e-11). Only levels where a distribution's cdf is flat were affected;
+`CTE` and `wasserstein` with finite `p` integrate the quantile and were unchanged.
+
+Upgrading ActuaryUtilities moves an environment that has a newer Distributions back to
+0.25.127. If another package in the environment needs Distributions 0.25.128 or later, Pkg keeps
+ActuaryUtilities at v6.0.3 instead. The bound will be lifted once Distributions returns the
+documented quantile again.
+
 ## v6.0.2 to v6.0.3
 
 Two behaviors change. Results not described here are unchanged.
