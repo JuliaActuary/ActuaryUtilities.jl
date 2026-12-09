@@ -190,7 +190,9 @@ struct CTE{T <: Real} <: RiskMeasure
     end
 end
 CTE(α::T) where {T <: Real} = CTE{T}(α)
-g(rm::CTE, x) = x < (1 - rm.α) ? x / (1 - rm.α) : 1
+# Both branches have one type, as `gbar`'s do: the distorted sums collect g's values into a vector,
+# which an `Int` 1 beside the floats would make a `Vector{Real}`.
+g(rm::CTE, x) = x < (1 - rm.α) ? x / (1 - rm.α) : one(x / (1 - rm.α))
 gbar(rm::CTE, F) = F <= rm.α ? zero(F / (1 - rm.α)) : (F - rm.α) / (1 - rm.α)
 
 """
@@ -396,8 +398,10 @@ function _distorted_sum(rm::RiskMeasure, atoms::FiniteAtoms)
     # [0, 1] so it cannot break distortions such as Φ⁻¹.
     tailp = reverse!(cumsum(reverse(ps)))
     S(i) = i == 1 ? one(T) : i > n ? zero(T) : clamp(T(tailp[i]), zero(T), one(T))
+    # g at each of the n + 1 survival probabilities, once: atom i's weight is gS[i] - gS[i + 1].
+    gS = [g(rm, S(i)) for i in 1:(n + 1)]
     return sum(eachindex(xs)) do i
-        w = g(rm, S(i)) - g(rm, S(i + 1))
+        w = gS[i] - gS[i + 1]
         # Skip zero weights before multiplying: an atom at ±Inf with zero
         # distorted weight must not turn the sum into NaN through Inf * 0.
         iszero(w) ? zero(T) : T(xs[i] * w)
@@ -417,12 +421,14 @@ function _distorted_tail_sum(rm::RiskMeasure, d, lo::Integer; rtol = sqrt(eps(Fl
     N = 32
     previous = NaN   # NaN comparisons are false: the first pass never counts as stable
     stable = 0
+    # g(S(x)) at the last atom scanned: the next atom's g(S(x⁻)), so each is evaluated once.
+    gS = g(rm, 1.0)
     while N <= maxatoms
         for i in (consumed + 1):N
             x = lo + (i - 1)
-            Sminus = i == 1 ? 1.0 : clamp(Distributions.ccdf(d, x - 1), 0.0, 1.0)
-            S = clamp(Distributions.ccdf(d, x), 0.0, 1.0)
-            w = g(rm, Sminus) - g(rm, S)
+            gSminus = gS
+            gS = g(rm, clamp(Distributions.ccdf(d, x), 0.0, 1.0))
+            w = gSminus - gS
             iszero(w) || (acc += x * w)
         end
         consumed = N
@@ -436,7 +442,7 @@ function _distorted_tail_sum(rm::RiskMeasure, d, lo::Integer; rtol = sqrt(eps(Fl
         # which keeps x·g(S(x)) away from zero — so divergence can never pass
         # this guard, and the budget-exhaustion throw below fires instead.
         xN = lo + (N - 1)
-        wrem = abs(g(rm, clamp(Distributions.ccdf(d, xN), 0.0, 1.0)))
+        wrem = abs(gS)
         tolerance = rtol * max(1.0, abs(acc))
         if wrem * max(1.0, abs(xN)) <= tolerance && abs(acc - previous) <= tolerance
             stable += 1
@@ -499,8 +505,11 @@ function (rm::RiskMeasure)(risk::AbstractArray{<:Real})
     xs = sort(vec(risk))
     n = length(xs)
     T = float(eltype(xs))
+    # g at each of the n + 1 survival probabilities 1, (n - 1)/n, …, 0, once: the i-th order
+    # statistic's weight is gS[i] - gS[i + 1].
+    gS = [g(rm, T(n - i) / n) for i in 0:n]
     return sum(eachindex(xs)) do i
-        w = g(rm, T(n - i + 1) / n) - g(rm, T(n - i) / n)
+        w = gS[i] - gS[i + 1]
         iszero(w) ? zero(T) : T(xs[i] * w)
     end
 end
@@ -538,8 +547,10 @@ end
 # generic `mean(itr)` fallback (which a distribution cannot satisfy — it throws
 # a MethodError at `iterate`). Errors raised inside a real `mean` method still
 # propagate; only the absence of a specific method routes to quadrature.
+# The fallback is known by its signature: looking it up with `which(mean, Tuple{Any})`
+# has to sort every method of `mean`, and took eight times as long as the lookup for `d`.
 _mean_available(d) =
-    which(Distributions.mean, Tuple{typeof(d)}) !== which(Distributions.mean, Tuple{Any})
+    which(Distributions.mean, Tuple{typeof(d)}).sig !== Tuple{typeof(Distributions.mean), Any}
 
 function (rm::Expectation)(risk::Distributions.UnivariateDistribution)
     atoms = finite_atoms(risk)
