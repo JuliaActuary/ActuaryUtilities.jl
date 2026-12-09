@@ -24,6 +24,27 @@
         @test_throws DimensionMismatch duration(Macaulay(), 0.04, amounts, times[1:3])
     end
 
+    @testset "a number is the annual effective rate, converted once" begin
+        # a number is discounted as `Periodic(y, 1)` is: the kernels convert it once, and the
+        # results are the same bits
+        cfs = [5.0 + 0.1k for k in 1:30]
+        times = collect(1.0:30.0)
+        for y in (0.05, 0.0, -0.01, 0), (amounts, ts) in ((cfs, times), ([-100.0, 30.0, 40.0, 50.0], [0.0, 1.0, 2.5, 3.0]), ([10, 10, 110], [1, 2, 3]))
+            annual = FC.Periodic(y, 1)
+            @test duration(y, amounts, ts) === duration(annual, amounts, ts)
+            @test duration(Macaulay(), y, amounts, ts) === duration(Macaulay(), annual, amounts, ts)
+            @test duration(DV01(), y, amounts, ts) === duration(DV01(), annual, amounts, ts)
+            @test convexity(y, amounts, ts) === convexity(annual, amounts, ts)
+            @test present_values(y, amounts, ts) == present_values(annual, amounts, ts)
+            @test breakeven(y, amounts, ts) === breakeven(annual, amounts, ts)
+            # and as the per-payment discount factors of the number give
+            @test present_values(y, amounts, ts)[1] ≈ sum(amounts .* FC.discount.(y, ts))
+        end
+        # the derivative in the yield is still taken in the number
+        price(y) = sum(cfs ./ (1 + y) .^ times)
+        @test duration(0.05, cfs, times) ≈ -ForwardDiff.derivative(price, 0.05) / price(0.05)
+    end
+
     # per issue #74
     @testset "generators" begin
         g = (10 for t in 1:10)
