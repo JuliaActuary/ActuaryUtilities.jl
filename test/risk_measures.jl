@@ -213,6 +213,12 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         @test VaR(0.6)(A) == 0.0            # cdf(A, 0) == 0.6 exactly
         @test VaR(nextfloat(0.6))(A) == 1.0
         @test VaR(0.95)(A) == 1.0
+        # A continuous law with a gap: its cdf is flat at α between the components,
+        # and the lower quantile is the left end of the flat stretch. Distributions
+        # 0.25.128 to 0.25.136 return a point inside the stretch (1.5 and 1.3 here),
+        # which is why Project.toml holds Distributions at 0.25.127 or earlier.
+        @test VaR(0.5)(MixtureModel([Uniform(0, 1), Uniform(2, 3)])) ≈ 1.0
+        @test VaR(0.3)(MixtureModel([Uniform(0, 1), Uniform(2, 3)], [0.3, 0.7])) ≈ 1.0
         # VaR(0) is the essential infimum
         @test VaR(0.0)(Normal()) == -Inf
         @test VaR(0.0)(Pareto(1.5, 1)) == 1.0
