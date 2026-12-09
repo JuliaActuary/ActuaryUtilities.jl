@@ -20,6 +20,12 @@ Distributions.maximum(::DelayedDirac) = Inf
 Distributions.cdf(::DelayedDirac, x::Real) = x < 100 ? 0.0 : 1.0
 Distributions.ccdf(::DelayedDirac, x::Real) = x < 100 ? 1.0 : 0.0
 
+# A proportional-hazard distortion that counts its evaluations.
+struct CountingDistortion <: RiskMeasures.RiskMeasure
+    calls::Base.RefValue{Int}
+end
+ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; sqrt(x))
+
 @testset "Risk Measures" begin
 
     @testset "Parameter domains" begin
@@ -300,6 +306,28 @@ Distributions.ccdf(::DelayedDirac, x::Real) = x < 100 ? 1.0 : 0.0
         # analytic exactness on distributions
         @test RiskMeasures.Expectation()(Normal(3, 1)) == 3.0
         @test VaR(0.95)(LogNormal(0, 1)) == quantile(LogNormal(0, 1), 0.95)
+    end
+
+    @testset "one distortion evaluation per survival probability" begin
+        # n outcomes have n + 1 survival probabilities, and each one's distortion is evaluated
+        # once: consecutive weights share it
+        counting = CountingDistortion(Ref(0))
+        ph = ProportionalHazard(2)
+        x = randn(Xoshiro(1), 1000)
+        @test counting(x) == ph(x)
+        @test counting.calls[] == 1001
+        counting.calls[] = 0
+        d = Binomial(20, 0.3)
+        @test counting(d) == ph(d)
+        @test counting.calls[] == 22
+        # a law without an upper bound: one evaluation per atom scanned, and one at probability 1
+        counting.calls[] = 0
+        @test counting(Poisson(3.0)) == ph(Poisson(3.0))
+        @test ispow2(counting.calls[] - 1)
+        # a real `mean` method is told from Statistics' fallback for any iterator
+        @test RiskMeasures._mean_available(Normal())
+        @test RiskMeasures._mean_available(BrokenMeanDist())
+        @test !RiskMeasures._mean_available(DelayedDirac())
     end
 
     @testset "numeric types and accumulation" begin
