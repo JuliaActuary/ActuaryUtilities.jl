@@ -1,6 +1,6 @@
 # Version Upgrade Guide
 
-## v6.0.3 to v6.1.0
+## v6.0.3 to v6.0.4
 
 ### Distributions is held at 0.25.127 or earlier
 
@@ -16,7 +16,7 @@ wasserstein(DiscreteNonParametric([-10.0, 3.0], [0.5, 0.5]), gap; p = Inf)   # 1
 transportmap(Uniform(0, 2), gap)(1.0)                                        # 1.5, not 1.0
 ```
 
-v6.1.0 allows Distributions 0.25.120 to 0.25.127, which give 1.0, 11.0 and 1.0 (to within
+v6.0.4 allows Distributions 0.25.120 to 0.25.127, which give 1.0, 11.0 and 1.0 (to within
 `quantile`'s tolerance, 1.5e-11). Only levels where a distribution's cdf is flat were affected;
 `CTE` and `wasserstein` with finite `p` integrate the quantile and were unchanged.
 
