@@ -190,7 +190,9 @@ struct CTE{T <: Real} <: RiskMeasure
     end
 end
 CTE(α::T) where {T <: Real} = CTE{T}(α)
-g(rm::CTE, x) = x < (1 - rm.α) ? x / (1 - rm.α) : 1
+# Both branches have one type, as `gbar`'s do: the distorted sums collect g's values into a vector,
+# which an `Int` 1 beside the floats would make a `Vector{Real}`.
+g(rm::CTE, x) = x < (1 - rm.α) ? x / (1 - rm.α) : one(x / (1 - rm.α))
 gbar(rm::CTE, F) = F <= rm.α ? zero(F / (1 - rm.α)) : (F - rm.α) / (1 - rm.α)
 
 """

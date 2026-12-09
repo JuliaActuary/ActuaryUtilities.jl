@@ -320,10 +320,15 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         d = Binomial(20, 0.3)
         @test counting(d) == ph(d)
         @test counting.calls[] == 22
-        # a law without an upper bound: one evaluation per atom scanned, and one at probability 1
+        # a law without an upper bound: one evaluation per atom scanned, and one at probability 1.
+        # Poisson(3) stops after three passes, of 32, 64 and 128 atoms, the fewest that the check
+        # of two agreeing doublings allows
         counting.calls[] = 0
         @test counting(Poisson(3.0)) == ph(Poisson(3.0))
-        @test ispow2(counting.calls[] - 1)
+        @test counting.calls[] == 128 + 1
+        # CTE's distortion has one type on both sides of 1 - α, so its values fill a typed vector
+        @test @inferred(RiskMeasures.g(CTE(0.5), 1.0)) === 1.0
+        @test @inferred(RiskMeasures.g(CTE(0.5), 0.2)) === 0.4
         # a real `mean` method is told from Statistics' fallback for any iterator
         @test RiskMeasures._mean_available(Normal())
         @test RiskMeasures._mean_available(BrokenMeanDist())
