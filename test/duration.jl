@@ -24,9 +24,15 @@
         @test_throws DimensionMismatch duration(Macaulay(), 0.04, amounts, times[1:3])
     end
 
-    @testset "a number is the annual effective rate, converted once" begin
-        # a number is discounted as `Periodic(y, 1)` is: the kernels convert it once, and the
-        # results are the same bits
+    @testset "a number is the annual effective rate" begin
+        # the kernels convert a number to its rate before their loop, and leave a rate or a curve alone
+        constant_rate = ActuaryUtilities.FinancialMath._constant_rate
+        @test constant_rate(0.05) === FC.Periodic(0.05, 1)
+        @test constant_rate(0) === FC.Periodic(0, 1)
+        @test constant_rate(FC.Continuous(0.05)) === FC.Continuous(0.05)
+        @test constant_rate(FC.Periodic(0.05, 2)) === FC.Periodic(0.05, 2)
+        @test constant_rate(sqrt) === sqrt
+        # so a number gives the same bits as `Periodic(y, 1)`
         cfs = [5.0 + 0.1k for k in 1:30]
         times = collect(1.0:30.0)
         for y in (0.05, 0.0, -0.01, 0), (amounts, ts) in ((cfs, times), ([-100.0, 30.0, 40.0, 50.0], [0.0, 1.0, 2.5, 3.0]), ([10, 10, 110], [1, 2, 3]))
