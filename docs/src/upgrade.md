@@ -1,19 +1,5 @@
 # Version Upgrade Guide
 
-## v6.1.0 to v6.2.0
-
-### `CTE` of a sample sums its tail in a different order
-
-When the tail is over a quarter of a sample of 200 or more (`α < 0.75`, roughly), `CTE(α)(sample)`
-no longer sorts the tail. It selects the crossing order statistic and sums the values above it in
-the sample's order, with pairwise summation; v6.1.0 summed the sorted tail left to right. The
-weights are unchanged, so results differ only by rounding: for samples of 200 to 10⁶ the two
-versions differ by at most 2.6e-12 of `Σ weight·|x|`, and v6.2.0 is the closer to the exact value
-(an error of at most 7.1e-16 of that scale, against 2.6e-12). For example,
-`CTE(0.5)(randn(Xoshiro(42), 10^6))` is 0.7957512114607679 in v6.1.0 and 0.7957512114607637 in
-v6.2.0. Shorter tails, smaller samples, and samples of numbers other than floats and integers
-(Duals, rationals) are summed as before.
-
 ## v6.0.3 to v6.0.4
 
 ### Distributions is held at 0.25.127 or earlier
