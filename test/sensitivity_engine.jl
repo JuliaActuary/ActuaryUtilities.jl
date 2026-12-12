@@ -71,6 +71,26 @@ _npartials(::Type) = 0
             @test length(depths) == 2
         end
     end
+    # Scalar convexity reads the value from the nested pass that gives the second derivative: one
+    # evaluation, and the same value and derivative as a separate valuation and nested AD give.
+    empty!(depths)
+    convexity(deep, base)
+    @test depths == [2]
+    value_and_second = ActuaryUtilities.FinancialMath._value_and_second
+    second(f) = ForwardDiff.derivative(y -> ForwardDiff.derivative(f, y), 0.0)
+    for f in (
+            x -> v(FM.Yield.Constant(FC.Continuous(0.03 + x))),
+            x -> 5exp(-big"0.03" * 2 - 2x) + 105exp(-big"0.03" * 6 - 6x),
+            x -> 3.0,
+        )
+        result, expected = value_and_second(f), (f(0.0), second(f))
+        @test result == expected && typeof(result) == typeof(expected)
+    end
+    # An outer derivative passes through both: here through the rate the callback closes over.
+    for i in 1:2
+        @test ForwardDiff.derivative(r -> value_and_second(x -> 105exp(-6(r + x)))[i], 0.03) ==
+            ForwardDiff.derivative(r -> (105exp(-6r), second(x -> 105exp(-6(r + x))))[i], 0.03)
+    end
 
     c = GradientOnlyContract(Int[])
     bundle = sensitivities(kr, base, c)
