@@ -22,6 +22,25 @@ export wasserstein, transportmap, pushforward, robustvalue
 # exact OT identities at atoms (e.g. it would push [1,2] onto [12.5,17.5] instead
 # of [10,20] for target [10,20]).
 _quantile_fn(d::Distributions.UnivariateDistribution) = u -> Distributions.quantile(d, u)
+
+# `Distributions.quantile(::DiscreteNonParametric, u)` walks the cumulative probabilities from
+# the first atom on every call: the first `i` with `!(cp[i] < u)`, else the last atom, where
+# `cp[i] = ((p[1] + p[2]) + …) + p[i]`. Pushing a large sample onto a large discrete target made
+# that walk the whole cost. The same sums, formed once in the same order, and a binary search on
+# the same comparison give the same atom. A level outside [0, 1] goes to Distributions for its error.
+function _quantile_fn(d::Distributions.DiscreteNonParametric)
+    xs = Distributions.support(d)
+    ps = Distributions.probs(d)
+    cps = collect(ps)
+    for i in 2:length(cps)
+        cps[i] = cps[i - 1] + ps[i]
+    end
+    return function (u)
+        0 <= u <= 1 || return Distributions.quantile(d, u)
+        return xs[min(searchsortedfirst(cps, u; lt = <), length(xs))]
+    end
+end
+
 function _quantile_fn(x::AbstractVector{<:Real})
     xs = sort(collect(x))
     n = length(xs)
