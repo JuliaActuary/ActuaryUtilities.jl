@@ -348,4 +348,40 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         @test CTE(0.5)(BigFloat[1, 2, 3, 4]) ≈ big"3.5"
     end
 
+    @testset "CTE of a long tail without sorting it" begin
+        # A tail over a quarter of a sample of 200 or more is summed in the sample's order. Against
+        # the exact rational value of the sorted definition, the error is pairwise summation's,
+        # a few eps times the scale Σ weight·|x|, so 1e-14 of the scale bounds it for n ≤ 10⁴.
+        function exact_cte(α, x)
+            n = length(x)
+            k = RiskMeasures._first_index_above(n, α)
+            s = sort(Rational{BigInt}.(vec(x)))
+            a = Rational{BigInt}(α)
+            value = ((k // n - a) * s[k] + sum(s[(k + 1):n]) // n) / (1 - a)
+            scale = ((k // n - a) * abs(s[k]) + sum(abs, s[(k + 1):n]) // n) / (1 - a)
+            return value, scale
+        end
+        samples = (
+            randn(Xoshiro(41), 200),
+            randn(Xoshiro(42), 10_000) .* 1.0e6,
+            round.(3 .* randn(Xoshiro(43), 5_000)),                # ties at every crossing
+            rand(Xoshiro(44), -5:5, 1_001),
+            exp.(2 .* randn(Xoshiro(45), 999)) .- 1,
+            reshape(randn(Xoshiro(46), 400), 20, 20),
+            Float32.(randn(Xoshiro(47), 300)),
+        )
+        for x in samples, α in (0.0, nextfloat(0.0), 1 / 3, 0.5, 0.7, prevfloat(0.75))
+            value, scale = exact_cte(α, x)
+            @test abs(CTE(α)(x) - value) <= 1.0e-14 * scale
+        end
+        x = randn(Xoshiro(48), 300)
+        @test CTE(0.5)([x; Inf]) == Inf
+        @test CTE(0.0)([x; -Inf]) == -Inf
+        @test isfinite(CTE(0.5)([x; -Inf]))
+        @test isnan(CTE(0.0)([x; Inf; -Inf]))
+        @test isnan(CTE(0.5)([x; NaN]))
+        @test CTE(0.5)(fill(Inf, 300)) == Inf                    # ties at an infinite crossing
+        @test CTE(0.5)([fill(-0.0, 150); fill(0.0, 150)]) == 0
+    end
+
 end
