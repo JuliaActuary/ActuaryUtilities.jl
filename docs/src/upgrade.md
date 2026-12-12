@@ -1,5 +1,35 @@
 # Version Upgrade Guide
 
+## v6.1.0 to v6.2.0
+
+### `CTE` and `WangTransform` of `Normal` and `LogNormal` use closed forms
+
+v6.1.0 evaluated `CTE` and `WangTransform` of a `Normal` or `LogNormal` risk by checked quadrature,
+with a relative tolerance of about 1.5e-8. v6.2.0 uses the closed forms. With `z = Φ⁻¹(α)`:
+
+- `CTE(α)(Normal(μ, σ)) = μ + σφ(z)/(1 - α)`
+- `CTE(α)(LogNormal(μ, σ)) = exp(μ + σ²/2)Φ(σ - z)/(1 - α)`
+- `WangTransform(α)(Normal(μ, σ)) = μ + σz`
+- `WangTransform(α)(LogNormal(μ, σ)) = exp(μ + σz + σ²/2)`
+
+`CTE(0)` is still the distribution's `mean`. Values move by the quadrature's error:
+
+| | v6.1.0 | v6.2.0 |
+|---|---|---|
+| `CTE(0.99)(Normal(100, 20))` | 153.3042840837014 | 153.30428440691543 |
+| `CTE(0.99)(LogNormal(4, 0.8))` | 477.15925900125865 | 477.1592602957757 |
+| `CTE(0.995)(LogNormal(0, 1))` | 18.971035524704707 | 18.971035562844907 |
+| `WangTransform(0.99)(Normal(100, 20))` | 146.52695748081322 | 146.52695748081692 |
+| `WangTransform(0.99)(LogNormal(4, 0.8))` | 483.5130471041163 | 483.5130471040981 |
+| `WangTransform(0.95)(Normal(5, 0))` | 5.000000006480034 | 5.0 |
+
+The v6.2.0 values agree with the closed forms evaluated in 256-bit `BigFloat` to a relative
+1e-14; the v6.1.0 `CTE` values were off by about 2e-9.
+
+Derivatives now pass through every parameter. In v6.1.0, ForwardDiff through `μ` or `σ` of
+`WangTransform` returned `NaN` for a `Normal` risk and threw for a `LogNormal` one, and through
+`α` of `CTE` it threw for both.
+
 ## v6.0.3 to v6.0.4
 
 ### Distributions is held at 0.25.127 or earlier

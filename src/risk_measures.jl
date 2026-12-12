@@ -153,9 +153,10 @@ return a more positive number.
   These are the `Distributions.jl` conventions. A `mean` of `-Inf` does not
   trigger this shortcut, because the upper tail can still be finite.
 - Arrays and finite-support discrete distributions are evaluated as exact
-  weighted sums. Continuous distributions use a checked quadrature of the
-  quantile function. The checked path throws an error when the quadrature
-  error cannot be verified against the requested tolerance.
+  weighted sums. `Normal` and `LogNormal` use their closed forms. Other
+  continuous distributions use a checked quadrature of the quantile function.
+  The checked path throws an error when the quadrature error cannot be
+  verified against the requested tolerance.
 
 CTE(α) returns a functor which can then be called on a risk distribution.
 
@@ -208,8 +209,10 @@ The Wang Transform applies the survival-probability distortion `g(u) = Φ(Φ⁻�
 
 WangTransform(α) returns a functor which can then be called on a risk distribution.
 
-For a distribution that is not discrete, the value is computed by checked
-numerical quadrature. That path throws an error when the defining integral
+The transform takes `Normal(μ, σ)` to `Normal(μ + σΦ⁻¹(α), σ)`, and `LogNormal(μ, σ)`
+to `LogNormal(μ + σΦ⁻¹(α), σ)`, so those two use the closed form, the shifted law's
+mean. For any other distribution that is not discrete, the value is computed by
+checked numerical quadrature. That path throws an error when the defining integral
 cannot be verified to converge, for example for heavy-tailed risks.
 
 ## Parameters
@@ -604,6 +607,33 @@ function (rm::CTE)(risk::Distributions.UnivariateDistribution)
         )
     )
     return I / (1 - α)
+end
+
+# Closed forms for the normal family, exact where quadrature carries its tolerance and
+# differentiable in μ, σ and α. With z = Φ⁻¹(α):
+#   CTE_α(N(μ, σ²)) = μ + σ φ(z) / (1 - α)
+#   CTE_α(LN(μ, σ²)) = e^(μ + σ²/2) Φ(σ - z) / (1 - α)
+# and Wang's distortion g(u) = Φ(Φ⁻¹(u) + z) takes N(μ, σ²) to N(μ + σz, σ²), and LN(μ, σ²) to
+# LN(μ + σz, σ²) (Wang 2002), so the transform is the shifted law's mean.
+function (rm::CTE)(risk::Distributions.Normal)
+    iszero(rm.α) && return Distributions.mean(risk)
+    μ, σ = Distributions.params(risk)
+    z = Distributions.quantile(Distributions.Normal(), rm.α)
+    return μ + σ * Distributions.pdf(Distributions.Normal(), z) / (1 - rm.α)
+end
+function (rm::CTE)(risk::Distributions.LogNormal)
+    iszero(rm.α) && return Distributions.mean(risk)
+    μ, σ = Distributions.params(risk)
+    z = Distributions.quantile(Distributions.Normal(), rm.α)
+    return exp(μ + σ^2 / 2) * Distributions.cdf(Distributions.Normal(), σ - z) / (1 - rm.α)
+end
+function (rm::WangTransform)(risk::Distributions.Normal)
+    μ, σ = Distributions.params(risk)
+    return μ + σ * Distributions.quantile(Distributions.Normal(), rm.α)
+end
+function (rm::WangTransform)(risk::Distributions.LogNormal)
+    μ, σ = Distributions.params(risk)
+    return exp(μ + σ * Distributions.quantile(Distributions.Normal(), rm.α) + σ^2 / 2)
 end
 
 """

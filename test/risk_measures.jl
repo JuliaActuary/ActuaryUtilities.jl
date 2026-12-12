@@ -247,16 +247,56 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         # quadrature error certificate claims ≈7e-8 — the stable form keeps the
         # certificate honest
         @test DualPower(2)(Pareto(1.5, 1)) ≈ 4.5 rtol = 1.0e-6
-        @test WangTransform(0.9)(Normal(0, 1)) ≈ quantile(Normal(), 0.9) rtol = 1.0e-6
+        # (Normal risks have a closed form, so these call the quadrature directly.)
+        @test RiskMeasures._choquet(WangTransform(0.9), Normal(0, 1)) ≈ quantile(Normal(), 0.9) rtol = 1.0e-6
         # two nearly equal one-sided integrals cancel to ~0; the acceptance rule
         # certifies at the components' scale instead of throwing
-        @test abs(WangTransform(0.5)(Normal(0, 1))) < 1.0e-8
+        @test abs(RiskMeasures._choquet(WangTransform(0.5), Normal(0, 1))) < 1.0e-8
         # gbar is the stable complement of g
         for rm in (WangTransform(0.9), DualPower(2), ProportionalHazard(2), CTE(0.9), VaR(0.9))
             for F in (0.2, 0.5, 0.9)
                 @test RiskMeasures.gbar(rm, F) ≈ 1 - RiskMeasures.g(rm, 1 - F) atol = 1.0e-15
             end
         end
+    end
+
+    @testset "Normal and LogNormal closed forms" begin
+        # The closed forms agree with the defining integrals, here by quadrature far tighter than
+        # the general path's: CTE as the quantile integral over [α, 1], Wang as the Choquet integral.
+        cte_integral(α, d) = QuadGK.quadgk(u -> quantile(d, u), α, 1; rtol = 1.0e-13)[1] / (1 - α)
+        wang_integral(α, d) = RiskMeasures._choquet(WangTransform(α), d; rtol = 1.0e-13)
+        for d in (Normal(100, 20), Normal(-5, 2), LogNormal(4, 0.8), LogNormal(0, 0.25)), α in (0.3, 0.9, 0.995)
+            @test CTE(α)(d) ≈ cte_integral(α, d) rtol = 1.0e-12
+            @test WangTransform(α)(d) ≈ wang_integral(α, d) rtol = 1.0e-12
+        end
+        # CTE(0) is the mean, Wang at α = 0.5 is the identity, and σ = 0 is a point mass.
+        @test CTE(0.0)(Normal(3, 2)) === mean(Normal(3, 2))
+        @test CTE(0.0)(LogNormal(0, 1)) === mean(LogNormal(0, 1))
+        @test WangTransform(0.5)(Normal(3, 2)) == 3.0
+        @test WangTransform(0.5)(LogNormal(0, 1)) == mean(LogNormal(0, 1))
+        @test CTE(0.95)(Normal(5, 0)) == WangTransform(0.95)(Normal(5, 0)) == 5.0
+        @test WangTransform(0.95)(LogNormal(1, 0)) == exp(1.0)
+
+        # Derivatives through μ, σ and α, against their own closed forms. For a continuous law
+        # dCTE/dα = (CTE - VaR)/(1 - α); Wang is the mean of N(μ + σz, σ²) or LN(μ + σz, σ²).
+        local α, z, μ, σ, C, W   # the enclosing testset has its own α and C
+        D(f, x) = ForwardDiff.derivative(f, x)
+        α, z = 0.99, quantile(Normal(), 0.99)
+        μ, σ = 100.0, 20.0
+        @test D(m -> CTE(α)(Normal(m, σ)), μ) == 1
+        @test D(s -> CTE(α)(Normal(μ, s)), σ) ≈ pdf(Normal(), z) / (1 - α)
+        @test D(a -> CTE(a)(Normal(μ, σ)), α) ≈ (CTE(α)(Normal(μ, σ)) - VaR(α)(Normal(μ, σ))) / (1 - α) rtol = 1.0e-10
+        @test D(m -> WangTransform(α)(Normal(m, σ)), μ) == 1
+        @test D(s -> WangTransform(α)(Normal(μ, s)), σ) ≈ z
+        @test D(a -> WangTransform(a)(Normal(μ, σ)), α) ≈ σ / pdf(Normal(), z)
+        μ, σ = 4.0, 0.8
+        C, W = CTE(α)(LogNormal(μ, σ)), WangTransform(α)(LogNormal(μ, σ))
+        @test D(m -> CTE(α)(LogNormal(m, σ)), μ) ≈ C
+        @test D(s -> CTE(α)(LogNormal(μ, s)), σ) ≈ σ * C + exp(μ + σ^2 / 2) * pdf(Normal(), σ - z) / (1 - α)
+        @test D(a -> CTE(a)(LogNormal(μ, σ)), α) ≈ (C - VaR(α)(LogNormal(μ, σ))) / (1 - α) rtol = 1.0e-10
+        @test D(m -> WangTransform(α)(LogNormal(m, σ)), μ) ≈ W
+        @test D(s -> WangTransform(α)(LogNormal(μ, s)), σ) ≈ (z + σ) * W
+        @test D(a -> WangTransform(a)(LogNormal(μ, σ)), α) ≈ σ * W / pdf(Normal(), z)
     end
 
     @testset "atomic robustness" begin
