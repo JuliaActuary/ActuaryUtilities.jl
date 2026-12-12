@@ -11,9 +11,15 @@ function _value_and_derivative(f::F, x::R) where {F, R <: Real}
     return ForwardDiff.value(T, y), ForwardDiff.extract_derivative(T, y)
 end
 
-# `f″(0)`, the raw second derivative of a scalar shock, and `f(0)` with it.
+# `f″(0)`, the raw second derivative of a scalar shock, and `f(0)` with it. The nested evaluation
+# that gives `f″(0)` carries `f(0)` too, so the value costs no separate valuation.
 _second(f::F) where {F} = ForwardDiff.derivative(y -> ForwardDiff.derivative(f, y), 0.0)
-_value_and_second(f::F) where {F} = (f(0.0), _second(f))
+function _value_and_second(f::F) where {F}
+    g(y) = _value_and_derivative(f, y)
+    T = typeof(ForwardDiff.Tag(g, Float64))
+    value, derivative = g(ForwardDiff.Dual{T}(0.0, one(0.0)))
+    return ForwardDiff.value(T, value), ForwardDiff.extract_derivative(T, derivative)
+end
 
 # The value of `f` at the vector `z`, with its gradient at first order, and its gradient and Hessian
 # from one pass at second order. The valuation can return BigFloat or an outer AD Dual even when
