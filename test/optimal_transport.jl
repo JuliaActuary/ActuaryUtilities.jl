@@ -90,6 +90,33 @@
         # land on the same target quantile
         @test pushforward([0, 0], transportmap([0, 0], [10, 20]))[1] ==
             pushforward([0, 0], transportmap([0, 0], [10, 20]))[2]
+
+        # A DiscreteNonParametric target's quantile forms its cumulative probabilities once and
+        # searches them; it must pick the atom Distributions.quantile picks, at each cumulative
+        # probability, the floats either side of it, and levels between. Zero-mass atoms, rational
+        # masses and Categorical take the same route.
+        w = rand(MersenneTwister(21), 200)
+        for d in (
+                DiscreteNonParametric(collect(1.0:1000.0), fill(1.0e-3, 1000)),
+                DiscreteNonParametric(sort(randn(MersenneTwister(22), 200)), w ./ sum(w)),
+                DiscreteNonParametric([1.0, 2.0, 5.0, 9.0], [0.0, 0.5, 0.0, 0.5]),
+                DiscreteNonParametric([3.0], [1.0]),
+                DiscreteNonParametric([1, 2, 3], [1 // 3, 1 // 3, 1 // 3]),
+                Categorical([0.1, 0.2, 0.3, 0.4]),
+            )
+            Q = ActuaryUtilities.OptimalTransport._quantile_fn(d)
+            us = [0.0, 1.0, 0.5, eps(), 1 - eps(), rand(MersenneTwister(23), 500)...]
+            for c in accumulate(+, float.(probs(d)))         # running sums, in Distributions' order
+                append!(us, (prevfloat(c), c, nextfloat(c)))
+            end
+            filter!(u -> 0 <= u <= 1, us)
+            @test all(u -> Q(u) === quantile(d, u), us)
+        end
+        d = DiscreteNonParametric([1.0, 2.0, 5.0], [0.2, 0.3, 0.5])
+        src = randn(MersenneTwister(24), 1_000)                 # tie-free: rank k goes to (k - 0.5)/n
+        ranks = invperm(sortperm(src))
+        @test pushforward(src, transportmap(src, d)) == quantile.(d, (ranks .- 0.5) ./ 1_000)
+        @test pushforward(src, transportmap(Normal(), d)) == quantile.(d, cdf.(Normal(), src))
     end
 
     @testset "robustvalue (Wasserstein DRO)" begin
