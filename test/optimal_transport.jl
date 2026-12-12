@@ -225,6 +225,30 @@
             @test rv ≈ 1.0 + 0.5 * (2 / 5)^(-1)       # k=4, m=2, Δ = 0.5·(5/2)
         end
 
+        # VaR reads one order statistic of the scenario rather than sorting the sample: the value
+        # must be the one VaR gives on the sorted scenario with ranks k:n shifted by Δ, for
+        # radius 0, a tail level on either side of α, ties at the crossing and integer samples.
+        let
+            function scenario_var(α, x; radius, p, tail)
+                xs = sort!(float.(x))
+                n = length(xs)
+                k = ActuaryUtilities.RiskMeasures._first_index_at_or_above(n, tail)
+                xs[k:n] .+= radius * ((n - k + 1) / n)^(-1 / p)
+                return VaR(α)(xs)
+            end
+            samples = (
+                randn(MersenneTwister(31), 1_000),
+                round.(10 .* randn(MersenneTwister(32), 1_000)),    # ties at every crossing
+                [1.0, 1.0, 1.0, 1.0, 2.0],
+                [-0.0, 0.0, -0.0, 0.0, 1.0],
+                rand(MersenneTwister(33), 1:20, 333),
+            )
+            for x in samples, α in (0.0, 0.5, 0.8, 0.95), tail in (0.0, 0.5, 0.8, 0.95, 0.99),
+                    radius in (0.0, 0.5), p in (1, 2)
+                @test robustvalue(VaR(α), x; radius, p, tail) === scenario_var(α, x; radius, p, tail)
+            end
+        end
+
         # composes with any risk measure; a measure without a natural tail needs `tail`.
         # (WangTransform has no fast array method, so use a small sample here.)
         @test robustvalue(VaR(0.95), s; radius = 100) ≥ VaR(0.95)(s)
