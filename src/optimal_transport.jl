@@ -184,8 +184,33 @@ _quantile_breaks(::Distributions.UnivariateDistribution) = Float64[]
 _quantile_breaks(a::FiniteAtoms) = probability_breaks(a)[1:(end - 1)]
 function _quantile_fn(a::FiniteAtoms)
     breaks = probability_breaks(a)
-    return u -> a.values[clamp(searchsortedfirst(breaks, u), 1, length(breaks))]
+    equal = allequal(a.probabilities)
+    floats = equal ? float.(breaks) : float.(breaks[1:0])
+    return u -> a.values[equal ? _rank_from_guess(breaks, floats, u) : clamp(searchsortedfirst(breaks, u), 1, length(breaks))]
 end
+
+# `clamp(searchsortedfirst(breaks, u), 1, n)`: the first `i` with `!isless(breaks[i], u)`, or `n`.
+# With equal weights, as every sample has, `breaks[i]` is `i/n` (exactly, for a sample's rational
+# weights), so the answer is within a step of `⌈u·n⌉`. Starting there and stepping with the same
+# comparison gives the same index as the binary search, in a few comparisons rather than log₂(n).
+# A sample of a million made `wasserstein(sample, Normal())` spend most of its time in that search.
+function _rank_from_guess(breaks, floats, u)
+    n = length(breaks)
+    t = u * n
+    k = t < n ? (t >= 1 ? ceil(Int, t) : 1) : n   # a NaN `u` starts at `n`, where the search ends
+    while k > 1 && !_isless_break(breaks[k - 1], floats[k - 1], u)
+        k -= 1
+    end
+    while k <= n && _isless_break(breaks[k], floats[k], u)
+        k += 1
+    end
+    return min(k, n)
+end
+
+# `isless(b, u)` for a break `b` and `f = float(b)`. Comparing a rational with a float is exact and
+# slow. `f` is `b` rounded to a neighbouring float, so no float lies strictly between them: when
+# `f ≠ u`, `f` and `b` are on the same side of `u`, and only `f == u` needs the exact comparison.
+_isless_break(b, f, u) = f == u ? isless(b, u) : isless(f, u)
 
 function _wasserstein_finite(a, b, p; rtol, atol, maxevals)
     Qa, Qb = _quantile_fn(a), _quantile_fn(b)

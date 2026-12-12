@@ -55,6 +55,30 @@
         # Scenario counts used in practice must not exhaust the default budget on
         # the initial quadrature pass merely because every empirical rank is a break.
         @test isfinite(wasserstein(randn(MersenneTwister(13), 10_000), Normal()))
+
+        # The quantile of equally weighted atoms starts from ⌈u·n⌉ and steps; it must pick the atom
+        # the binary search over the cumulative probabilities picks, at every break k/n and the
+        # floats either side of it. Rational weights (samples) and float ones (a DiscreteNonParametric
+        # with equal masses) take that route; unequal weights keep the binary search.
+        AM, OT = ActuaryUtilities.AtomicMeasures, ActuaryUtilities.OptimalTransport
+        for atoms in (
+                AM.finite_atoms(randn(MersenneTwister(14), 1)),
+                AM.finite_atoms(randn(MersenneTwister(15), 7)),
+                AM.finite_atoms(round.(randn(MersenneTwister(16), 1000))),     # ties
+                AM.finite_atoms(randn(MersenneTwister(17), 4999)),
+                AM.finite_atoms(DiscreteNonParametric(collect(1.0:300.0), fill(1 / 300, 300))),
+                AM.finite_atoms(DiscreteNonParametric([1.0, 2.0, 5.0], [0.2, 0.3, 0.5])),
+            )
+            breaks = AM.probability_breaks(atoms)
+            n = length(breaks)
+            Q = OT._quantile_fn(atoms)
+            search(u) = atoms.values[clamp(searchsortedfirst(breaks, u), 1, n)]
+            us = [0.0, 1.0, -0.0, 0.5, eps(), 1 - eps(), rand(MersenneTwister(18), 500)...]
+            for k in 1:n
+                append!(us, (prevfloat(k / n), k / n, nextfloat(k / n)))
+            end
+            @test all(u -> Q(u) === search(u), us)
+        end
         @test_throws ErrorException wasserstein(Uniform(0, 1), Uniform(3, 4); p = Inf, maxevals = 64)
         mix = MixtureModel([Normal(0, 1), Normal(5, 1)], [0.99, 0.01])
         @test_throws ErrorException wasserstein(mix, Normal(); p = Inf)
