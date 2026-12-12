@@ -432,12 +432,22 @@ function robustvalue(
     # (first rank with positive CTE tail weight, k/n > tail). The two rules
     # differ exactly at atom boundaries: with n=10 and tail=0.5, shifting only
     # ranks 6:10 would leave VaR at rank 5 unmoved and buy zero loading.
-    xs = sort!(float.(sample))                 # promote: Int samples cannot hold x + Δ
+    xs = float.(sample)                        # promote: Int samples cannot hold x + Δ
     n = length(xs)
     k = rm isa VaR ? RiskMeasures._first_index_at_or_above(n, tail) :
         RiskMeasures._first_index_above(n, tail)
     m = n - k + 1
     Δ = radius * (m / n)^(-1 / p)
+    # VaR reads one order statistic of the shifted scenario, the j-th, and the shift keeps the
+    # order, so it is the j-th of the sample, plus Δ when j is among the shifted ranks k…n.
+    # Selecting it finds what sorting found, for values whose ties are identical (floats, not
+    # Duals, whose equal values can carry different partials).
+    if rm isa VaR && xs isa AbstractVector{<:AbstractFloat}
+        j = RiskMeasures._first_index_at_or_above(n, rm.α)
+        x = partialsort!(xs, j)
+        return j >= k ? convert(eltype(xs), x + Δ) : x
+    end
+    sort!(xs)
     @views xs[k:n] .+= Δ
     return rm(xs)
 end
