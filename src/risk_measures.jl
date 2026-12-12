@@ -529,11 +529,29 @@ function (rm::CTE)(risk::AbstractArray{<:Real})
     n = length(risk)
     α = rm.α
     k = _first_index_above(n, α)
-    tail = partialsort(vec(risk), k:n)
     T = float(promote_type(eltype(risk), typeof(α)))
+    # A tail over a quarter of a sample of 200 or more is cheaper summed in place than sorted
+    # (measured; shorter tails and smaller samples sort faster). Floats and integers only: equal
+    # Duals can differ in their partials, so they keep the sort.
+    if risk isa AbstractArray{<:Union{AbstractFloat, Integer}} && n >= 200 && 4 * (n - k + 1) > n
+        return _cte_unsorted_tail(risk, n, k, α, T)
+    end
+    tail = partialsort(vec(risk), k:n)
     partial = (T(k) / n - α) * first(tail)
     rest = sum(x -> T(x) / n, @view(tail[2:end]); init = zero(T))
     return (partial + rest) / (1 - α)
+end
+
+# The same weights without ordering the tail: x_(k) by selection, then every value above it, in
+# the sample's order. Ranks k+1…n hold those values and copies of x_(k) itself.
+function _cte_unsorted_tail(risk, n, k, α, ::Type{T}) where {T}
+    q = partialsort(vec(risk), k)
+    above = count(x -> isless(q, x), risk)
+    rest = sum(x -> isless(q, x) ? T(x) / n : zero(T), risk)
+    ties = n - k - above
+    # Skip a zero count before multiplying: an infinite x_(k) times zero would be NaN.
+    tied = iszero(ties) ? zero(T) : ties * (T(q) / n)
+    return ((T(k) / n - α) * q + rest + tied) / (1 - α)
 end
 
 function (rm::Expectation)(risk::AbstractArray{<:Real})
