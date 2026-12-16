@@ -1,4 +1,4 @@
-using Documenter, ActuaryUtilities, FinanceCore
+using Documenter, DocumenterCodeBlocks, ActuaryUtilities, FinanceCore
 
 # Setup for doctests embedded in docstrings.
 # DayCounts comes from docs/Project.toml (a runtime Pkg.add here was fragile).
@@ -23,6 +23,7 @@ makedocs(;
         ],
         "Upgrade from Prior Versions" => "upgrade.md",
     ],
+    plugins = [CodeBlocks()],
     repo = Remotes.GitHub("JuliaActuary", "ActuaryUtilities.jl"),
     sitename = "ActuaryUtilities.jl",
     authors = "Alec Loudenback"
