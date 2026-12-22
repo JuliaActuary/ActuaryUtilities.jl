@@ -9,15 +9,20 @@ const HW = FinanceModels.ShortRate.HullWhite
 # bump equals bᵢ; between τᵢ and τᵢ₊₁ it is linear. Returns (i, w_i, j, w_j) such
 # that the hat sum at t equals `w_i * b[i] + w_j * b[j]`. At/beyond the endpoints
 # only one hat is active (the other weight is 0 and j == i).
+#
+# `τ` is `t` in the type its arithmetic with a tenor promotes to. Base compares a `Rational` with a
+# float exactly, in 128-bit integers, and finding the hats takes several comparisons: for `Rational`
+# payment times they took most of a key-rate sum.
 @inline function _active_hats(tenors, t)
     n = length(tenors)
-    if t <= first(tenors)
+    τ = first(promote(t, first(tenors)))
+    if τ <= first(tenors)
         return 1, one(float(t)), 1, zero(float(t))
-    elseif t >= last(tenors)
+    elseif τ >= last(tenors)
         return n, one(float(t)), n, zero(float(t))
     else
-        i = searchsortedlast(tenors, t)
-        w_right = (t - tenors[i]) / (tenors[i + 1] - tenors[i])
+        i = searchsortedlast(tenors, τ)
+        w_right = (τ - tenors[i]) / (tenors[i + 1] - tenors[i])
         w_left = one(w_right) - w_right
         return i, w_left, i + 1, w_right
     end

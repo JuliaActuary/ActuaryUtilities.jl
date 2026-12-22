@@ -23,6 +23,39 @@
     @test krds_at(11.0) ≈ 11.0 * unit(10) atol = 1.0e-12
 end
 
+@testset "Rational payment times" begin
+    # 1//3 is above Float64(1//3) and 5//3 below Float64(5//3), so an exact comparison puts them on
+    # opposite sides of a tenor at that time. The other payments are before, between and after the tenors.
+    times = [1 // 7, 1 // 3, 1 // 1, 5 // 3, 7 // 2, 10 // 1, 40 // 3]
+    cfs = [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 109.0]
+    tenors = [1 / 3, 5 / 3, 5.0, 10.0]
+    # each payment's hat weights at the tenors, by hand
+    hats = [
+        1 0 0 0
+        1 0 0 0
+        1 / 2 1 / 2 0 0
+        0 1 0 0
+        0 9 / 20 11 / 20 0
+        0 0 0 1
+        0 0 0 1
+    ]
+    c = FM.Yield.Constant(FC.Continuous(0.05))
+    pvs = cfs .* exp.(-0.05 .* times)
+    krds = [sum(pvs .* times .* hats[:, i]) for i in 1:4] ./ sum(pvs)
+    krcs = [sum(pvs .* times .^ 2 .* hats[:, i] .* hats[:, j]) for i in 1:4, j in 1:4] ./ sum(pvs)
+
+    kr = KeyRates(tenors)
+    for ts in (times, Float64.(times))
+        value(curve) = FC.pv(curve, cfs, ts)
+        @test duration(kr, c, cfs, ts) ≈ krds rtol = 1.0e-14
+        @test duration(value, kr, c) ≈ krds rtol = 1.0e-14
+        @test convexity(kr, c, cfs, ts) ≈ krcs rtol = 1.0e-14
+        @test convexity(value, kr, c) ≈ krcs rtol = 1.0e-14
+    end
+    # Rational tenors too
+    @test duration(KeyRates([1 // 3, 5 // 3, 5 // 1, 10 // 1]), c, cfs, times) ≈ krds rtol = 1.0e-14
+end
+
 @testset "ZeroRateCurve duration" begin
     @testset "ZCB at a tenor: duration concentrated at that tenor" begin
         rates = [0.03, 0.03, 0.03]
