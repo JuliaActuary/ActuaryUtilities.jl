@@ -91,13 +91,15 @@ For a finite atomic law against a continuous distribution, `p=Inf` uses the limi
 of each atomic quantile interval. Interior right limits are approximated by
 evaluating the quantile at the next representable probability above the break;
 accuracy there depends on floating-point resolution and the distribution's quantile
-implementation. Other distribution pairs use numerical quantile integration or
-supremum search.
+implementation. For finite `p`, a discrete law on the integers without finite support
+(`Poisson`, `Geometric`, …), or a multiple of one, uses the same sweep against another
+discrete law or a sample, cut where `eps()` of its mass is left. Other distribution
+pairs use numerical quantile integration or supremum search.
 `rtol`, `atol`, and `maxevals` control that calculation. By default the
 evaluation budget scales with the number of empirical quantile segments; an
-explicit `maxevals` is a hard cap for the numerical calculation. Finite-`p`
-quadrature throws if its error estimate exceeds the requested tolerance; a pair
-whose distance is infinite ends this way too.
+explicit `maxevals` is a hard cap for the numerical calculation. For finite `p`, both
+quadrature and the cut sweep throw if their error estimate exceeds the requested
+tolerance; a pair whose distance is infinite ends this way too.
 For general distributional `p=Inf`, stable grid maxima are a numerical
 approximation, not a supremum certificate. Infinite
 distance is returned only when proved by support bounds or a supported analytic
@@ -199,6 +201,22 @@ function _wasserstein(a::FiniteAtoms, b::FiniteAtoms, p; kwargs...)
     return isinf(p) ? acc : acc^(1 / p)
 end
 
+# The atoms of a law whose quantile function is a step function, or `nothing` for any other law. An
+# integer-valued law without finite support (Poisson, Geometric, …) is cut where less than `eps()`
+# of its mass is left on either side; a scaled or shifted one takes the atoms of the law it scales.
+_step_atoms(a::FiniteAtoms) = a
+_step_atoms(::Distributions.UnivariateDistribution) = nothing
+function _step_atoms(d::Distributions.DiscreteUnivariateDistribution)
+    eltype(d) <: Integer || return nothing
+    lo, hi = Distributions.quantile(d, eps()), Distributions.quantile(d, 1 - eps())
+    xs = collect(Int(lo):Int(hi))
+    return FiniteAtoms(xs, Distributions.pdf.(d, xs))
+end
+function _step_atoms(d::Distributions.LocationScale{<:Real, Distributions.Discrete})
+    atoms = _step_atoms(d.ρ)
+    return isnothing(atoms) ? nothing : FiniteAtoms(d.μ .+ d.σ .* atoms.values, atoms.probabilities)
+end
+
 _quantile_breaks(::Distributions.UnivariateDistribution) = Float64[]
 _quantile_breaks(a::FiniteAtoms) = probability_breaks(a)[1:(end - 1)]
 function _quantile_fn(a::FiniteAtoms)
@@ -232,6 +250,10 @@ end
 _isless_break(b, f, u) = f == u ? isless(b, u) : isless(f, u)
 
 function _wasserstein_finite(a, b, p; rtol, atol, maxevals)
+    # Two step functions are swept atom by atom. Quadrature can miss their steps and still report
+    # convergence: it put Poisson(4) and Poisson(4.1) at distance 0.
+    sa, sb = _step_atoms(a), _step_atoms(b)
+    isnothing(sa) || isnothing(sb) || return _wasserstein_steps(sa, sb, p; rtol, atol)
     Qa, Qb = _quantile_fn(a), _quantile_fn(b)
     f(u) = abs(Qa(u) - Qb(u))^p
     # Empirical quantiles jump at i/n. Supplying those known discontinuities as
@@ -245,6 +267,18 @@ function _wasserstein_finite(a, b, p; rtol, atol, maxevals)
     # evaluations, so a result that misses tolerance is reported, never read as Inf.
     err <= tolerance && return integral^(1 / p)
     throw(ErrorException("wasserstein quantile integration did not converge: estimated error $err exceeds tolerance $tolerance"))
+end
+
+# The sweep over two laws of which at least one was cut at `eps()` of its mass. What the cut leaves
+# out is about that mass times the gap where it was made, to the power `p`: negligible at the usual
+# `p`, but not at a `p` so large that the distance is decided in the tail.
+function _wasserstein_steps(a, b, p; rtol, atol)
+    distance = _wasserstein(a, b, p)
+    T = typeof(distance)
+    gap = max(_gap(T, first(a.values), first(b.values)), _gap(T, last(a.values), last(b.values)))
+    err, tolerance = eps() * gap^p, max(atol, rtol * distance^p)
+    err <= tolerance && return distance
+    throw(ErrorException("wasserstein sweep did not converge: estimated tail error $err exceeds tolerance $tolerance"))
 end
 
 # Distributional W∞ is the supremum quantile gap. The k/n grids are nested under
