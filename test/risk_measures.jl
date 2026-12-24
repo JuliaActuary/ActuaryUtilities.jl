@@ -345,6 +345,26 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         @test VaR(0.9)(tr) <= CTE(0.9)(tr) <= 5
         # censored distributions have a real `mean` method; it is used directly
         @test RiskMeasures.Expectation()(censored(Normal(), -1, 1)) == 0.0
+        # a censored law's own `mean` needs the mean of the truncated law, which most lack
+        for (loss, limit) in ((LogNormal(8, 1.2), 2.0e4), (Gamma(2, 1000.0), 5.0e3), (Weibull(1.5, 2000.0), 5.0e3), (Pareto(2.5, 1000.0), 1.0e4))
+            capped = censored(loss; upper = limit)
+            survival(from) = QuadGK.quadgk(x -> ccdf(loss, x), from, (from + limit) / 2, limit; rtol = 1.0e-10)[1]
+            limited_mean = survival(0.0)
+            @test RiskMeasures.Expectation()(capped) ≈ limited_mean rtol = 1.0e-7
+            @test CTE(0.0)(capped) ≈ limited_mean rtol = 1.0e-7
+            # E[X | worst half] = q + E[(X - q)⁺] / 0.5, with the limit above the median
+            q = quantile(loss, 0.5)
+            @test CTE(0.5)(capped) ≈ q + survival(q) / 0.5 rtol = 1.0e-7
+            # laws built on it: a coinsurance share, and a mixture
+            @test RiskMeasures.Expectation()(0.8 * capped) ≈ 0.8 * limited_mean rtol = 1.0e-7
+            @test CTE(0.5)(0.8 * capped) ≈ 0.8 * CTE(0.5)(capped) rtol = 1.0e-7
+            mix = MixtureModel([capped, Gamma(2, 100.0)], [0.3, 0.7])
+            @test RiskMeasures.Expectation()(mix) ≈ 0.3 * limited_mean + 0.7 * 200 rtol = 1.0e-7
+        end
+        # the limit has more than the 5% tail's mass
+        @test CTE(0.95)(censored(LogNormal(8, 1.2); upper = 2.0e4)) ≈ 2.0e4
+        # censored below at 1, a Poisson count gains P(N = 0)
+        @test RiskMeasures.Expectation()(censored(Poisson(3); lower = 1)) ≈ 3 + exp(-3) rtol = 1.0e-7
         # an error inside a distribution's own `mean` must propagate
         @test_throws MethodError RiskMeasures.Expectation()(BrokenMeanDist())
         # a NaN cdf must surface as an error, not a silent number
