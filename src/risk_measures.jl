@@ -154,7 +154,8 @@ return a more positive number.
   trigger this shortcut, because the upper tail can still be finite.
 - Arrays and finite-support discrete distributions are evaluated as exact
   weighted sums. `Normal` and `LogNormal` use their closed forms. Other
-  continuous distributions use a checked quadrature of the quantile function.
+  continuous distributions use a checked quadrature of the survival function
+  beyond the `α`-quantile.
   The checked path throws an error when the quadrature error cannot be
   verified against the requested tolerance.
 
@@ -345,16 +346,49 @@ function (rm::RiskMeasure)(risk)
     return _choquet(rm, risk)
 end
 
+# A risk that is not a distribution, known by its `cdf_func` and `ccdf_func` only, may be anywhere.
+_support(risk::Distributions.UnivariateDistribution) = extrema(risk)
+_support(risk) = (-Inf, Inf)
+
+# Where the survival function of a law can have a corner or a step: the finite ends of its support, and
+# those of the laws it is built from.
+_support_ends(d::Distributions.UnivariateDistribution) = filter(isfinite, collect(extrema(d)))
+_support_ends(d::Distributions.LocationScale) = d.μ .+ d.σ .* _support_ends(d.ρ)
+_support_ends(d::Distributions.UnivariateMixture) = mapreduce(_support_ends, vcat, Distributions.components(d))
+_support_ends(d::Distributions.Truncated) = [filter(isfinite, collect(extrema(d))); _support_ends(d.untruncated)]
+_support_ends(d::Distributions.Censored) = [filter(isfinite, collect(extrema(d))); _support_ends(d.uncensored)]
+_support_ends(risk) = Float64[]
+
+# ∫ₐᵇ f(x) dx from a finite `a`, by the substitution x = a + t/(1 - t) that QuadGK makes for an
+# infinite `b`. Here a finite `b` gets it too, so that a law much narrower than its support is found.
+# The panels split at the `ends` inside: a rule that does not know of a corner can miss it and still
+# report a small error. Panel i runs over s in (i - 1, i), so that the limits may be dual numbers.
+function _integral_from(f, a, b, ends; kwargs...)
+    t(x) = isinf(x) ? one(x) : (x - a) / (1 + x - a)
+    ts = sort!([0.0; [t(x) for x in ends if a < x < b]; t(b)])
+    return QuadGK.quadgk(collect(0.0:(length(ts) - 1)); kwargs...) do s
+        i = min(floor(Int, s), length(ts) - 2)
+        width = ts[i + 2] - ts[i + 1]
+        rest = 1 - (ts[i + 1] + width * (s - i))
+        f(a + (1 - rest) / rest) * width / rest^2
+    end
+end
+
 function _choquet(rm::RiskMeasure, risk; rtol = sqrt(eps(Float64)), atol = 0.0, maxevals = 10^7)
     G = ccdf_func(risk)   # hoisted: each closure is built once, not once per node
     F = cdf_func(risk)
+    # Between zero and the support the survival function is 1, and beyond the support it is 0.
+    lo, hi = _support(risk)
+    ends = _support_ends(risk)
+    from, to = max(lo, zero(lo)), min(hi, zero(hi))
     # Each side runs at half the requested tolerance. The two certificates then
     # add up to at most the requested tolerance at the components' scale, so the
     # final acceptance check below cannot fail on converged components.
-    upper, uerr = QuadGK.quadgk(x -> g(rm, G(x)), 0, Inf; rtol = rtol / 2, atol = atol / 2, maxevals)
-    lower, lerr = QuadGK.quadgk(x -> gbar(rm, F(x)), -Inf, 0; rtol = rtol / 2, atol = atol / 2, maxevals)
+    upper, uerr = hi > from ? _integral_from(x -> g(rm, G(x)), from, hi, ends; rtol = rtol / 2, atol = atol / 2, maxevals) : (0.0, 0.0)
+    lower, lerr = lo < to ? _integral_from(x -> gbar(rm, F(-x)), -to, -lo, -ends; rtol = rtol / 2, atol = atol / 2, maxevals) : (0.0, 0.0)
     _check_component(upper, uerr, rtol / 2, atol / 2)
     _check_component(lower, lerr, rtol / 2, atol / 2)
+    upper, lower = from + upper, -to + lower
     result = upper - lower
     # Cancellation-aware final check. The result's absolute error is at most
     # uerr + lerr; certify it at the scale of the components, not only the
@@ -612,19 +646,19 @@ function (rm::CTE)(risk::Distributions.UnivariateDistribution)
         lo = minimum(risk)
         (eltype(risk) <: Integer && isfinite(lo)) && return _distorted_tail_sum(rm, risk, lo)
     end
-    # Expected shortfall as a single one-sided quantile integral:
-    #   CTE_α = (1/(1-α)) ∫_α^1 quantile(u) du.
-    # There is no subtraction, so no cancellation: the certified error below
-    # controls the error of the final result after dividing by (1-α).
-    rtol, atol, maxevals = sqrt(eps(Float64)), 0.0, 10^7
-    I, err = QuadGK.quadgk(u -> Distributions.quantile(risk, u), α, 1; rtol, atol, maxevals)
-    (isfinite(I) && isfinite(err) && err >= 0 && err <= max(atol * (1 - α), rtol * abs(I))) ||
+    # CTE_α = q + E[(X - q)⁺] / (1 - α), with q the α-quantile (Rockafellar and Uryasev 2000). The
+    # expected excess is the integral of the survival function beyond q. An integral of the quantile
+    # over (α, 1) is the same number, but its rule never sees a large loss of small probability.
+    q = Distributions.quantile(risk, α)
+    rtol, maxevals = sqrt(eps(Float64)), 10^7
+    excess, err = _integral_from(ccdf_func(risk), q, maximum(risk), _support_ends(risk); rtol, maxevals)
+    (isfinite(excess) && isfinite(err) && err >= 0 && err <= rtol * abs(excess)) ||
         throw(
         ErrorException(
-            "CTE quantile integral did not converge (integral ≈ $I, estimated error $err): E[X⁺] may be infinite for this risk"
+            "CTE tail integral did not converge (integral ≈ $excess, estimated error $err): E[X⁺] may be infinite for this risk"
         )
     )
-    return I / (1 - α)
+    return q + excess / (1 - α)
 end
 
 # Closed forms for the normal family, exact where quadrature carries its tolerance and

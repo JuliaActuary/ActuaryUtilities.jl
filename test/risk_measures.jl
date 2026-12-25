@@ -354,6 +354,40 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
         @test VaR(0.95)(LogNormal(0, 1)) == quantile(LogNormal(0, 1), 0.95)
     end
 
+    @testset "tail integrals over the support" begin
+        E = RiskMeasures.Expectation()
+        # A large loss of small probability. The mass beyond the α-quantile is (0.999 - α) of the first
+        # uniform and all of the second.
+        rare = MixtureModel([Uniform(0, 1), Uniform(10_000, 10_001)], [0.999, 0.001])
+        for α in (0.0, 0.5, 0.9, 0.99)
+            true_cte = ((0.999^2 - α^2) / (2 * 0.999) + 0.001 * 10_000.5) / (1 - α)
+            @test CTE(α)(rare) ≈ true_cte rtol = 1.0e-8
+            @test CTE(α)(3.0 * rare + 2.0) ≈ 3 * true_cte + 2 rtol = 1.0e-8
+        end
+        # the mean of a truncated Pareto law, with the limit just above the scale and far from it
+        pareto_mean(θ, u) = 2θ * (1 - θ / u) / (1 - (θ / u)^2)
+        for (θ, u) in ((500.0, 512.99), (500.0, 500.01), (512.0, 1024.0), (1.0, 1.0e9))
+            @test E(truncated(Pareto(2.0, θ); upper = u)) ≈ pareto_mean(θ, u) rtol = 1.0e-8
+        end
+        @test E(truncated(Gamma(2.0, 1000.0); upper = 1.0e9)) ≈ 2000 rtol = 1.0e-8
+        # a support that does not contain zero, on either side of it
+        @test WangTransform(0.8)(Uniform(5.0, 7.0)) ≈ 5 + 2 * WangTransform(0.8)(Uniform()) rtol = 1.0e-8
+        @test WangTransform(0.8)(Uniform(-7.0, -5.0)) ≈ -7 + 2 * WangTransform(0.8)(Uniform()) rtol = 1.0e-8
+        # closed form of a Pareto law's CTE, and its derivatives in α, the shape and the scale
+        pareto_cte(α, a, θ) = a / (a - 1) * θ * (1 - α)^(-1 / a)
+        @test CTE(0.99)(Pareto(2.0, 512.0)) ≈ pareto_cte(0.99, 2.0, 512.0) rtol = 1.0e-8
+        D(f, x) = ForwardDiff.derivative(f, x)
+        @test D(α -> CTE(α)(Pareto(3.0, 2.0)), 0.9) ≈ D(α -> pareto_cte(α, 3.0, 2.0), 0.9) rtol = 1.0e-6
+        @test D(a -> CTE(0.9)(Pareto(a, 2.0)), 3.0) ≈ D(a -> pareto_cte(0.9, a, 2.0), 3.0) rtol = 1.0e-4
+        @test D(θ -> CTE(0.9)(Pareto(3.0, θ)), 2.0) ≈ D(θ -> pareto_cte(0.9, 3.0, θ), 2.0) rtol = 1.0e-6
+        # infinite, and no `mean` says so
+        for d in (truncated(Pareto(1.0); lower = 3.0), truncated(Cauchy(); lower = 0.0))
+            @test_throws "did not converge" E(d)
+            @test_throws "did not converge" CTE(0.5)(d)
+        end
+        @test_throws "did not converge" ProportionalHazard(1.3)(MixtureModel([Pareto(1.2), Pareto(1.25)]))
+    end
+
     @testset "one distortion evaluation per survival probability" begin
         # n outcomes have n + 1 survival probabilities, and each one's distortion is evaluated
         # once: consecutive weights share it
