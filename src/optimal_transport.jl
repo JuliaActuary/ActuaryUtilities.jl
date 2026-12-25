@@ -92,12 +92,14 @@ of each atomic quantile interval. Interior right limits are approximated by
 evaluating the quantile at the next representable probability above the break;
 accuracy there depends on floating-point resolution and the distribution's quantile
 implementation. For finite `p`, a discrete law on the integers without finite support
-(`Poisson`, `Geometric`, …), or a multiple of one, uses the same sweep against another
-discrete law or a sample, cut where `eps()` of its mass is left. Other distribution
-pairs use numerical quantile integration or supremum search.
+(`Poisson`, `Geometric`, …), or one scaled, shifted or censored, uses the same sweep against
+another discrete law or a sample, cut where `eps()` of its mass is left. At a `p` of about 20 or
+more that mass can decide the distance, and the estimate of its effect can miss it. Other
+distribution pairs use numerical quantile integration or supremum search.
 `rtol`, `atol`, and `maxevals` control that calculation. By default the
 evaluation budget scales with the number of empirical quantile segments; an
-explicit `maxevals` is a hard cap for the numerical calculation. For finite `p`, both
+explicit `maxevals` is a hard cap for the numerical calculation, and for the outcomes of a
+law in the cut sweep, which has 10^7 by default. For finite `p`, both
 quadrature and the cut sweep throw if their error estimate exceeds the requested
 tolerance; a pair whose distance is infinite ends this way too.
 For general distributional `p=Inf`, stable grid maxima are a numerical
@@ -201,20 +203,32 @@ function _wasserstein(a::FiniteAtoms, b::FiniteAtoms, p; kwargs...)
     return isinf(p) ? acc : acc^(1 / p)
 end
 
-# The atoms of a law whose quantile function is a step function, or `nothing` for any other law. An
-# integer-valued law without finite support (Poisson, Geometric, …) is cut where less than `eps()`
-# of its mass is left on either side; a scaled or shifted one takes the atoms of the law it scales.
-_step_atoms(a::FiniteAtoms) = a
-_step_atoms(::Distributions.UnivariateDistribution) = nothing
-function _step_atoms(d::Distributions.DiscreteUnivariateDistribution)
-    eltype(d) <: Integer || return nothing
+# Whether `_step_atoms` lists a law: one on the integers without finite support (Poisson, Geometric,
+# …), and such a law scaled, shifted or censored. A finite law is listed already.
+_has_steps(::FiniteAtoms) = true
+_has_steps(::Distributions.UnivariateDistribution) = false
+_has_steps(d::Distributions.DiscreteUnivariateDistribution) = eltype(d) <: Integer
+_has_steps(d::Distributions.LocationScale{<:Real, Distributions.Discrete}) = _has_steps(d.ρ)
+_has_steps(d::Distributions.Censored{<:Distributions.UnivariateDistribution, Distributions.Discrete}) = _has_steps(d.uncensored)
+
+# The atoms of such a law, cut where less than `eps()` of its mass is left on either side.
+_step_atoms(a::FiniteAtoms, maxatoms) = a
+function _step_atoms(d::Distributions.DiscreteUnivariateDistribution, maxatoms)
     lo, hi = Distributions.quantile(d, eps()), Distributions.quantile(d, 1 - eps())
+    float(hi) - float(lo) < maxatoms || throw(
+        ErrorException("wasserstein would sum over the outcomes $lo to $hi of $d, more than $maxatoms; a larger `maxevals` allows it")
+    )
     xs = collect(Int(lo):Int(hi))
-    return FiniteAtoms(xs, Distributions.pdf.(d, xs))
+    ps = Distributions.pdf.(d, xs)
+    return FiniteAtoms(xs, convert(Vector{promote_type(eltype(ps), Float64)}, ps))
 end
-function _step_atoms(d::Distributions.LocationScale{<:Real, Distributions.Discrete})
-    atoms = _step_atoms(d.ρ)
-    return isnothing(atoms) ? nothing : FiniteAtoms(d.μ .+ d.σ .* atoms.values, atoms.probabilities)
+function _step_atoms(d::Distributions.LocationScale{<:Real, Distributions.Discrete}, maxatoms)
+    atoms = _step_atoms(d.ρ, maxatoms)
+    return FiniteAtoms(d.μ .+ d.σ .* atoms.values, atoms.probabilities)
+end
+function _step_atoms(d::Distributions.Censored{<:Distributions.UnivariateDistribution, Distributions.Discrete}, maxatoms)
+    atoms = _step_atoms(d.uncensored, maxatoms)
+    return FiniteAtoms(clamp.(atoms.values, something(d.lower, -Inf), something(d.upper, Inf)), atoms.probabilities)
 end
 
 _quantile_breaks(::Distributions.UnivariateDistribution) = Float64[]
@@ -252,8 +266,10 @@ _isless_break(b, f, u) = f == u ? isless(b, u) : isless(f, u)
 function _wasserstein_finite(a, b, p; rtol, atol, maxevals)
     # Two step functions are swept atom by atom. Quadrature can miss their steps and still report
     # convergence: it put Poisson(4) and Poisson(4.1) at distance 0.
-    sa, sb = _step_atoms(a), _step_atoms(b)
-    isnothing(sa) || isnothing(sb) || return _wasserstein_steps(sa, sb, p; rtol, atol)
+    if _has_steps(a) && _has_steps(b)
+        maxatoms = something(maxevals, 10^7)
+        return _wasserstein_steps(_step_atoms(a, maxatoms), _step_atoms(b, maxatoms), p; rtol, atol)
+    end
     Qa, Qb = _quantile_fn(a), _quantile_fn(b)
     f(u) = abs(Qa(u) - Qb(u))^p
     # Empirical quantiles jump at i/n. Supplying those known discontinuities as
@@ -277,7 +293,7 @@ function _wasserstein_steps(a, b, p; rtol, atol)
     T = typeof(distance)
     gap = max(_gap(T, first(a.values), first(b.values)), _gap(T, last(a.values), last(b.values)))
     err, tolerance = eps() * gap^p, max(atol, rtol * distance^p)
-    err <= tolerance && return distance
+    isfinite(distance) && err <= tolerance && return distance
     throw(ErrorException("wasserstein sweep did not converge: estimated tail error $err exceeds tolerance $tolerance"))
 end
 

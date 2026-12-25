@@ -127,7 +127,8 @@ end
         @test wasserstein(b, a) ≈ distance rtol = 1.0e-10
         @test wasserstein(a, a) == 0
     end
-    # These two quantile functions are never more than 1 apart, so every power of the gap is the gap.
+    # These two quantile functions are 0 or 1 apart but for a probability below 1e-12, so every power
+    # of the gap is the gap.
     for p in (1, 2, 3)
         @test wasserstein(Poisson(3), Poisson(3.1); p) ≈ 0.1^(1 / p) rtol = 1.0e-10
     end
@@ -142,6 +143,20 @@ end
     @test wasserstein(Binomial(40, 0.1), Poisson(4)) ≈ cdf_gap(k -> cdf(Binomial(40, 0.1), k), Poisson(4)) rtol = 1.0e-10
     @test wasserstein([4, 4, 5], Poisson(4)) ≈ cdf_gap(k -> k < 4 ? 0 : k < 5 ? 2 / 3 : 1, Poisson(4)) rtol = 1.0e-10
 
+    # censored counts, against the counts below the limit and above it
+    @test wasserstein(censored(Poisson(4); lower = 0.0), Poisson(4.1)) ≈ 0.1 rtol = 1.0e-10
+    @test wasserstein(censored(Poisson(4); lower = 2), Poisson(4)) ≈ 2 * pdf(Poisson(4), 0) + pdf(Poisson(4), 1) rtol = 1.0e-10
+    # probabilities in Float32 are summed in Float64: W₂² = E[X²] for a law against zero
+    s = 0.9999f0
+    q = 1 - Float64(s)
+    @test wasserstein(Geometric(s), Dirac(0); p = 2) ≈ sqrt(q * (1 + q)) / Float64(s) rtol = 1.0e-6
+    # a law listed by its outcomes only if the other one is too
+    @test wasserstein(Geometric(1.0), Uniform()) ≈ 0.5
+    # more outcomes than the limit, by default and as given
+    @test_throws "more than 10000000" wasserstein(Geometric(1.0e-7), Geometric(1.1e-7))
+    @test_throws "more than 20" wasserstein(Poisson(4), Poisson(5); maxevals = 20)
+    # a power that overflows
+    @test_throws ErrorException wasserstein(Geometric(0.5), Geometric(0.5) + 10_000; p = 80)
     # At p = 40 the distance is decided beyond the last atom of the sweep.
     @test_throws ErrorException wasserstein(Geometric(0.2), Geometric(0.25); p = 40)
 end
