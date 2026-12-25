@@ -45,9 +45,10 @@ For a `Distributions.UnivariateDistribution`, the result is the analytic
 pass through: the result is `NaN` when the mean does not exist (for example
 `Cauchy`), and `±Inf` when the mean diverges (for example `Pareto` with tail
 index at or below 1). A finite-support discrete distribution is evaluated as an
-exact weighted sum. A distribution without its own `mean` method (for example a
-generic `truncated` wrapper) is evaluated by checked numerical quadrature; that
-path throws an error when the quadrature error cannot be verified.
+exact weighted sum. A distribution whose mean has no method (for example a
+generic `truncated` law, or a `censored` one built on it) is evaluated by checked
+numerical quadrature; that path throws an error when the quadrature error cannot
+be verified.
 
 ## Examples
 
@@ -606,6 +607,11 @@ end
 # has to sort every method of `mean`, and took eight times as long as the lookup for `d`.
 _mean_available(d) =
     which(Distributions.mean, Tuple{typeof(d)}).sig !== Tuple{typeof(Distributions.mean), Any}
+# These laws' `mean` methods call the mean of another law, which may be the one without a method:
+# a censored law's is a sum over the law truncated to its interval.
+_mean_available(d::Distributions.Censored) =
+    _mean_available(Distributions.truncated(d.uncensored, d.lower, d.upper))
+_mean_available(d::Distributions.LocationScale) = _mean_available(d.ρ)
 
 function (rm::Expectation)(risk::Distributions.UnivariateDistribution)
     atoms = finite_atoms(risk)
