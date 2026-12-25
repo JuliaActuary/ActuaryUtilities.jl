@@ -612,7 +612,6 @@ _mean_available(d) =
 _mean_available(d::Distributions.Censored) =
     _mean_available(Distributions.truncated(d.uncensored, d.lower, d.upper))
 _mean_available(d::Distributions.LocationScale) = _mean_available(d.ρ)
-_mean_available(d::Distributions.UnivariateMixture) = all(_mean_available, Distributions.components(d))
 
 function (rm::Expectation)(risk::Distributions.UnivariateDistribution)
     atoms = finite_atoms(risk)

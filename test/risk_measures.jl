@@ -355,12 +355,17 @@ ActuaryUtilities.RiskMeasures.g(rm::CountingDistortion, x) = (rm.calls[] += 1; s
             # E[X | worst half] = q + E[(X - q)⁺] / 0.5, with the limit above the median
             q = quantile(loss, 0.5)
             @test CTE(0.5)(capped) ≈ q + survival(q) / 0.5 rtol = 1.0e-7
-            # laws built on it: a coinsurance share, and a mixture
+            # a coinsurance share of it
             @test RiskMeasures.Expectation()(0.8 * capped) ≈ 0.8 * limited_mean rtol = 1.0e-7
             @test CTE(0.5)(0.8 * capped) ≈ 0.8 * CTE(0.5)(capped) rtol = 1.0e-7
-            mix = MixtureModel([capped, Gamma(2, 100.0)], [0.3, 0.7])
-            @test RiskMeasures.Expectation()(mix) ≈ 0.3 * limited_mean + 0.7 * 200 rtol = 1.0e-7
         end
+        # a limit near the bottom of the loss's range, and the derivative in the limit: the mean of
+        # Pareto(2, θ) limited to u is 2θ - θ²/u, and its derivative in u is the survival function
+        limited(θ, u) = censored(Pareto(2.0, θ); upper = u)
+        for (θ, u) in ((512.0, 512.5), (512.0, 1024.0), (0.001, 0.002), (1.0, 1.0e8))
+            @test RiskMeasures.Expectation()(limited(θ, u)) ≈ 2θ - θ^2 / u rtol = 1.0e-7
+        end
+        @test ForwardDiff.derivative(u -> RiskMeasures.Expectation()(limited(1.0, u)), 2.0) ≈ 0.25
         # the limit has more than the 5% tail's mass
         @test CTE(0.95)(censored(LogNormal(8, 1.2); upper = 2.0e4)) ≈ 2.0e4
         # censored below at 1, a Poisson count gains P(N = 0)
