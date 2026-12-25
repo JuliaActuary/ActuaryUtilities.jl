@@ -143,7 +143,7 @@ the same rules.
     1. **Analytic.** `Expectation` on a distribution uses `Distributions.mean`. Its conventions pass through: `NaN` when the mean does not exist (`Cauchy`), `±Inf` when it diverges (`Pareto` with tail index ≤ 1). `VaR` on a distribution uses `Distributions.quantile`. `CTE` returns `+Inf` when the upper tail expectation diverges.
     2. **Exact finite sums.** Arrays and finite-support discrete distributions reduce every distortion measure to a finite weighted sum over atoms. There is no quadrature and no approximation error.
     3. **Checked tail summation.** Integer-valued distributions bounded below with infinite support (`Poisson`, `Geometric`, …) sum atoms with a doubling truncation until successive truncations agree within tolerance.
-    4. **Checked quadrature.** All other cases integrate the distorted distribution with `QuadGK` and enforce the returned error estimate. Quadrature runs at `Float64` precision.
+    4. **Checked quadrature.** All other cases integrate the distorted distribution over its support with `QuadGK`, split at the ends of the supports of the laws it is built from, and enforce the returned error estimate. Quadrature runs at `Float64` precision.
 
     A checked path throws an `ErrorException` when the reported error cannot be verified against the requested tolerance. That check certifies that the quadrature error estimate met the tolerance; it does not prove the integral exists. Custom distortions should also specialize `ActuaryUtilities.RiskMeasures.gbar` when the generic complement `1 - g(1 - F)` can lose precision.
 
