@@ -93,9 +93,10 @@ evaluating the quantile at the next representable probability above the break;
 accuracy there depends on floating-point resolution and the distribution's quantile
 implementation. For finite `p`, a discrete law on the integers without finite support
 (`Poisson`, `Geometric`, …), or one scaled, shifted or censored, uses the same sweep against
-another discrete law or a sample, cut where `eps()` of its mass is left. At a `p` of about 20 or
-more that mass can decide the distance, and the estimate of its effect can miss it. Other
-distribution pairs use numerical quantile integration or supremum search.
+another discrete law or a sample, cut where `eps()` of its mass is left. At a `p` above about 10
+that mass can decide the distance. The sweep then throws, unless its estimate misses the mass, as
+it can for a law with a single outcome before the cut. Other distribution pairs use numerical
+quantile integration or supremum search.
 `rtol`, `atol`, and `maxevals` control that calculation. By default the
 evaluation budget scales with the number of empirical quantile segments; an
 explicit `maxevals` is a hard cap for the numerical calculation, and for the outcomes of a
